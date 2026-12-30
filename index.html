@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="ro">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Busolă</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    display: flex; flex-direction: column; align-items: center;
+    justify-content: center; min-height: 100vh;
+    background: #1a1a2e; color: #eee; font-family: system-ui, sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #compass {
+    width: 280px; height: 280px; border-radius: 50%;
+    border: 3px solid #444; position: relative;
+    background: radial-gradient(circle, #2a2a4a 0%, #1a1a2e 100%);
+    transition: transform 0.1s linear;
+  }
+  .tick {
+    position: absolute; width: 2px; height: 12px; background: #888;
+    left: 50%; top: 8px; transform-origin: bottom center;
+  }
+  .label {
+    position: absolute; left: 50%; font-size: 14px; font-weight: bold;
+  }
+  .label.n { color: #ff4444; }
+  #needle {
+    position: absolute; left: 50%; top: 50%;
+    width: 6px; height: 120px; background: #ff4444;
+    transform-origin: bottom center; border-radius: 3px;
+    transform: translateX(-50%) translateY(-100%);
+  }
+  #center-dot {
+    position: absolute; left: 50%; top: 50%;
+    width: 16px; height: 16px; background: #fff;
+    border-radius: 50%; transform: translate(-50%, -50%);
+  }
+  #arrived {
+    display: none; font-size: 72px; font-weight: bold; color: #4caf50;
+    letter-spacing: 4px;
+  }
+  #info { margin-top: 20px; font-size: 14px; text-align: center; line-height: 1.6; }
+</style>
+</head>
+<body>
+
+<div id="compass">
+  <div id="needle"></div>
+  <div id="center-dot"></div>
+</div>
+<div id="arrived">55A</div>
+<div id="info"></div>
+
+<script>
+const TARGET = { lat: 47.7952703, lon: 22.8858163 };
+const RANGE = 50;
+
+const compassEl = document.getElementById('compass');
+const arrivedEl = document.getElementById('arrived');
+const infoEl    = document.getElementById('info');
+
+for (let i = 0; i < 36; i++) {
+  const t = document.createElement('div');
+  t.className = 'tick';
+  t.style.transform = `translateX(-50%) rotate(${i * 10}deg)`;
+  compassEl.appendChild(t);
+}
+const labels = [
+  { txt: 'N', cls: 'n', deg: 0 },
+  { txt: 'E', cls: '', deg: 90 },
+  { txt: 'S', cls: '', deg: 180 },
+  { txt: 'V', cls: '', deg: 270 }
+];
+labels.forEach(l => {
+  const el = document.createElement('div');
+  el.className = 'label ' + l.cls;
+  el.textContent = l.txt;
+  el.style.transform = `translateX(-50%) rotate(${l.deg}deg) translateY(-112px) rotate(${-l.deg}deg)`;
+  el.style.top = '50%';
+  compassEl.appendChild(el);
+});
+
+function toRad(d) { return d * Math.PI / 180; }
+function toDeg(r) { return r * 180 / Math.PI; }
+
+function bearing(lat1, lon1, lat2, lon2) {
+  const φ1 = toRad(lat1), φ2 = toRad(lat2);
+  const Δλ = toRad(lon2 - lon1);
+  const y = Math.sin(Δλ) * Math.cos(φ2);
+  const x = Math.cos(φ1) * Math.sin(φ2) -
+            Math.sin(φ1) * Math.cos(φ2) * Math.cos(Δλ);
+  return (toDeg(Math.atan2(y, x)) + 360) % 360;
+}
+
+function haversine(lat1, lon1, lat2, lon2) {
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a = Math.sin(dLat/2)**2 +
+            Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+            Math.sin(dLon/2)**2;
+  return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+}
+
+let targetBearing = 0;
+let arrived = false;
+let active = false;
+
+function onOrientation(e) {
+  if (arrived) return;
+  let heading;
+  if (e.webkitCompassHeading !== undefined) {
+    heading = e.webkitCompassHeading;
+  } else if (e.alpha !== null) {
+    heading = 360 - e.alpha;
+  } else return;
+  const rotation = (heading - targetBearing + 360) % 360;
+  compassEl.style.transform = `rotate(${-rotation}deg)`;
+}
+
+function onPosition(pos) {
+  const { latitude, longitude } = pos.coords;
+  targetBearing = bearing(latitude, longitude, TARGET.lat, TARGET.lon);
+  const dist = haversine(latitude, longitude, TARGET.lat, TARGET.lon) * 1000;
+
+  if (dist <= RANGE) {
+    if (!arrived) {
+      arrived = true;
+      compassEl.style.display = 'none';
+      arrivedEl.style.display = 'block';
+      infoEl.textContent = '';
+    }
+  } else {
+    if (arrived) {
+      arrived = false;
+      compassEl.style.display = 'block';
+      arrivedEl.style.display = 'none';
+    }
+  }
+}
+
+function start() {
+  if (active) return;
+  active = true;
+  infoEl.textContent = '';
+
+  navigator.geolocation.watchPosition(onPosition, err => {
+    infoEl.textContent = 'Eroare locație: ' + err.message;
+  }, { enableHighAccuracy: true, maximumAge: 2000 });
+
+  window.addEventListener('deviceorientationabsolute', onOrientation);
+  window.addEventListener('deviceorientation', onOrientation);
+}
+
+// Pornește imediat la încărcare
+async function init() {
+  if (typeof DeviceOrientationEvent !== 'undefined' &&
+      typeof DeviceOrientationEvent.requestPermission === 'function') {
+    // iOS: trebuie un gest de utilizator
+    infoEl.textContent = 'Tap anywhere to start';
+    document.body.addEventListener('click', async () => {
+      document.body.removeEventListener('click', arguments.callee);
+      try {
+        const perm = await DeviceOrientationEvent.requestPermission();
+        if (perm !== 'granted') {
+          infoEl.textContent = 'Permisiune refuzată.';
+          return;
+        }
+      } catch (e) {
+        infoEl.textContent = 'Eroare: ' + e.message;
+        return;
+      }
+      start();
+    }, { once: true });
+  } else {
+    // Android / altele: pornesc direct
+    start();
+  }
+}
+
+init();
+</script>
+</body>
+</html>   
